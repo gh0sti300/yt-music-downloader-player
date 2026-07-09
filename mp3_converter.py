@@ -35,13 +35,20 @@ shuffle_attivo = False
 
 def mpv_command(*args):
     """Invia un comando JSON al socket IPC di mpv."""
+    # Verifica che il socket esista prima di tentare la connessione
+    if not os.path.exists(MPV_SOCKET):
+        print(f"Socket {MPV_SOCKET} non trovato (mpv non avviato?)")
+        return
+    
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.connect(MPV_SOCKET)
             cmd = json.dumps({"command": list(args)}) + "\n"
             s.sendall(cmd.encode())
-    except Exception:
-        pass
+    except ConnectionRefusedError:
+        print("Connessione al socket mpv rifiutata")
+    except Exception as e:
+        print(f"Errore comunicazione con mpv: {e}")
 
 
 # ── CONVERTER ───────────────────────────────────────────────────────────────
@@ -64,11 +71,18 @@ def scarica_audio():
             "--cookies", "/home/viktor/www.youtube.com_cookies.txt",
             "-o", os.path.join(CARTELLA_MUSICA, "%(title)s.%(ext)s"),
             url
-        ])
+        ], timeout=3600)  # Timeout di 1 ora per evitare blocchi infiniti
         messagebox.showinfo("Fatto", "Download completato!")
         carica_canzoni()
+    except subprocess.TimeoutExpired:
+        messagebox.showerror("Errore", "Download scaduto timeout (1 ora)")
+        print("Errore: download scaduto")
+    except FileNotFoundError:
+        messagebox.showerror("Errore", "yt-dlp non trovato. Installalo con: pip install yt-dlp")
+        print("Errore: yt-dlp non installato")
     except Exception as e:
         messagebox.showerror("Errore", str(e))
+        print(f"Errore durante il download: {e}")
 
 def scarica_da_csv():
     """Legge un file CSV esportato da Spotify e scarica tutte le tracce."""
@@ -105,16 +119,31 @@ def scarica_da_csv():
             nome = os.path.splitext(file)[0].lower()
             canzoni_esistenti.add(nome)
 
-    # Filtra solo le canzoni non ancora scaricate
+    # Filtra solo le canzoni non ancora scaricate (matching più preciso)
     da_scaricare = []
     gia_presenti = 0
     for titolo, artista in canzoni:
-        # Cerchiamo se il titolo o l'artista compaiono nei file esistenti
+        # Normalizza titolo e artista per un matching più preciso
+        titolo_norm = titolo.lower()
+        artista_norm = artista.lower()
+        
+        # Combina titolo e artista per una ricerca più accurata
+        query_combinata = f"{artista_norm} {titolo_norm}"
+        
         trovata = False
         for esistente in canzoni_esistenti:
-            if titolo.lower() in esistente or artista.lower() in esistente:
+            # Verifica se la combinazione artista-titolo è contenuta nel nome del file
+            # oppure se il titolo completo match esattamente (o parte significativa)
+            if query_combinata in esistente:
+                # Match molto preciso (artista + titolo nel nome del file)
                 trovata = True
                 break
+            elif esistente.startswith(artista_norm) and artista_norm:
+                # L'artista è all'inizio del nome del file
+                if titolo_norm in esistente:
+                    trovata = True
+                    break
+        
         if trovata:
             gia_presenti += 1
         else:
@@ -141,7 +170,7 @@ def scarica_da_csv():
         query = f"{artista} - {titolo} audio"
         print(f"🔍 Cercando: {query}")
         try:
-            # Cerca l'URL su YouTube
+            # Cerca l'URL su YouTube con timeout
             result = subprocess.run(
                 ["yt-dlp", f"ytsearch1:{query}", "--get-url", "--flat-playlist", "--print", "webpage_url"],
                 capture_output=True, text=True, timeout=30
@@ -149,7 +178,7 @@ def scarica_da_csv():
             url = result.stdout.strip()
 
             if url and url.startswith("http"):
-                # Scarica usando yt-dlp
+                # Scarica usando yt-dlp con timeout
                 subprocess.run([
                     "yt-dlp",
                     "-x",
@@ -160,12 +189,15 @@ def scarica_da_csv():
                     "--cookies", "/home/viktor/www.youtube.com_cookies.txt",
                     "-o", os.path.join(CARTELLA_MUSICA, "%(title)s.%(ext)s"),
                     url
-                ])
+                ], timeout=3600)
                 scaricati += 1
                 print(f"   ✅ Scaricato: {artista} - {titolo}")
             else:
                 errori += 1
                 print(f"   ❌ Nessun risultato per: {query}")
+        except subprocess.TimeoutExpired:
+            errori += 1
+            print(f"   ❌ Timeout per: {query}")
         except Exception as e:
             print(f"   ❌ Errore: {e}")
             errori += 1
@@ -201,19 +233,25 @@ def scarica_playlist_yt():
         )
         titoli_playlist = result.stdout.strip().split("\n")
         
-        # Filtra quelli già presenti
+        # Filtra quelli già presenti (matching migliorato)
         da_scaricare = []
         gia_presenti = 0
         for titolo in titoli_playlist:
             if not titolo.strip():
                 continue
-            # Controlla se il titolo (o parte di esso) è già nella libreria
+            # Controlla se il titolo (o parte significativa) è già nella libreria
             trovato = False
             titolo_lower = titolo.lower()
+            
             for esistente in canzoni_esistenti:
-                if titolo_lower in esistente or esistente in titolo_lower:
+                # Match più preciso: richiede almeno 4 caratteri consecutivi
+                if len(titolo_lower) >= 4 and titolo_lower in esistente:
                     trovato = True
                     break
+                elif len(esistente) >= 4 and esistente in titolo_lower:
+                    trovato = True
+                    break
+            
             if trovato:
                 gia_presenti += 1
             else:
@@ -245,7 +283,7 @@ def scarica_playlist_yt():
                 "--cookies", "/home/viktor/www.youtube.com_cookies.txt",
                 "-o", os.path.join(CARTELLA_MUSICA, "%(title)s.%(ext)s"),
                 f"ytsearch1:{titolo} audio"  # Cerca il titolo e scarica il primo risultato
-            ])
+            ], timeout=3600)
         
         messagebox.showinfo("Fatto", f"Scaricati: {len(da_scaricare)}\nGià presenti: {gia_presenti}")
         carica_canzoni()
@@ -387,6 +425,9 @@ def auto_play():
     global player_process, in_pausa
 
     if player_process and player_process.poll() is not None and not in_pausa:
+        player_process = None  # Pulizia anticipata
+        update_play_button()
+        
         if loop_attivo and indice_attuale is not None:
             lista.selection_clear(0, tk.END)
             lista.select_set(indice_attuale)
@@ -398,10 +439,6 @@ def auto_play():
             avvia_canzone(idx)
         else:
             next_song()
-
-        if player_process and player_process.poll() is not None:
-            player_process = None
-            update_play_button()
 
     root.after(1000, auto_play)
 
@@ -438,7 +475,6 @@ def shuffle_song():
 root = tk.Tk(className="mp3-player")
 root.title("YT → MP3 Converter + Player")
 root.configure(bg=WIDGET_BG)
-root.bind("<Return>", lambda e: scarica_audio())
 
 frame_sx = tk.Frame(root, bg=WIDGET_BG, padx=10, pady=10)
 frame_sx.grid(row=0, column=0, sticky="ns")
@@ -458,6 +494,8 @@ entry_url = tk.Entry(frame_sx, width=25, bg="#1a1000", fg=WIDGET_FG,
                      highlightbackground=BORDER, highlightcolor=ACCENT,
                      highlightthickness=1, font=FONT_MONO)
 entry_url.pack(pady=(0, 10))
+# Binding corretto: solo il campo URL attiva il download con Enter
+entry_url.bind("<Return>", lambda e: scarica_audio())
 
 tk.Label(frame_sx, text="Qualità", bg=WIDGET_BG, fg=WIDGET_FG,
          font=FONT_MONO).pack()
