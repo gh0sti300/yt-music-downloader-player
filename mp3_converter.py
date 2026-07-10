@@ -366,7 +366,7 @@ def mostra_cover(file_audio: str) -> None:
     path_thumb = os.path.join(config.CARTELLA_MUSICA, nome_base + ".jpg")
     try:
         img = Image.open(path_thumb)
-        img = img.resize((150, 90))
+        img = img.resize((300, 300))
         img_tk = ImageTk.PhotoImage(img)
         label_cover.config(image=img_tk, text="", bg=config.WIDGET_BG)
         label_cover.image = img_tk
@@ -587,7 +587,7 @@ label_status.pack(pady=15, anchor="w")
 
 # Copertina
 label_cover = tk.Label(frame_sx, bg="#1a1000", fg="#555", text="No Cover",
-                       font=("JetBrains Mono", 8), width=20, height=5,
+                       font=("JetBrains Mono", 8),
                        highlightbackground=config.BORDER, highlightthickness=1)
 label_cover.pack(pady=(10, 0), anchor="w")
 
