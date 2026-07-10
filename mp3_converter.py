@@ -1,48 +1,66 @@
 #!/usr/bin/env python3
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import messagebox, filedialog
 import subprocess
 import os
 import json
 import socket
-import threading
 import random
-import time
+from typing import Optional
 from PIL import Image, ImageTk
 
-# CONFIG
-CARTELLA_MUSICA = "/home/viktor/arch-backup/music"
-FONT_MONO = ("JetBrains Mono", 10)
-WIDGET_BG = "#0a0700"
-WIDGET_FG = "#ffb300"
-WIDGET_BD = 1
-ACCENT = "#ff6a00"
-BORDER = "#ff6a00"
-MPV_SOCKET = "/tmp/mpv_socket"
 
-QUALITA = {"Bassa": "128", "Media": "192", "Alta": "320"}
-FORMATI_AUDIO = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
+# ── CONFIG ────────────────────────────────────────────────────────────────────
 
-player_process = None
-in_pausa = False
-indice_attuale = None
-play_button = None
-loop_attivo = False
-shuffle_attivo = False
+class Config:
+    CARTELLA_MUSICA: str = "/home/viktor/arch-backup/music"
+    FONT_MONO: tuple = ("JetBrains Mono", 10)
+    WIDGET_BG: str = "#0a0700"
+    WIDGET_FG: str = "#ffb300"
+    WIDGET_BD: int = 1
+    ACCENT: str = "#ff6a00"
+    BORDER: str = "#ff6a00"
+    MPV_SOCKET: str = "/tmp/mpv_socket"
+    COOKIES_PATH: str = "/home/viktor/www.youtube.com_cookies.txt"
+    
+    QUALITA: dict = {"Bassa": "128", "Media": "192", "Alta": "320"}
+    FORMATI_AUDIO: tuple = (".mp3", ".wav", ".flac", ".m4a", ".ogg")
+    DOWNLOAD_TIMEOUT: int = 3600
+    SEARCH_TIMEOUT: int = 30
+
+
+config = Config()
+
+
+# ── STATE ───────────────────────────────────────────────────────────────────
+
+class PlayerState:
+    def __init__(self):
+        self.process: Optional[subprocess.Popen] = None
+        self.in_pausa: bool = False
+        self.indice_attuale: Optional[int] = None
+        self.loop_attivo: bool = False
+        self.shuffle_attivo: bool = False
+        self.play_button: Optional[tk.Button] = None
+    
+    def is_playing(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
+
+player_state = PlayerState()
 
 
 # ── IPC helpers ─────────────────────────────────────────────────────────────
 
-def mpv_command(*args):
+def mpv_command(*args) -> None:
     """Invia un comando JSON al socket IPC di mpv."""
-    # Verifica che il socket esista prima di tentare la connessione
-    if not os.path.exists(MPV_SOCKET):
-        print(f"Socket {MPV_SOCKET} non trovato (mpv non avviato?)")
+    if not os.path.exists(config.MPV_SOCKET):
+        print(f"Socket {config.MPV_SOCKET} non trovato (mpv non avviato?)")
         return
     
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.connect(MPV_SOCKET)
+            s.connect(config.MPV_SOCKET)
             cmd = json.dumps({"command": list(args)}) + "\n"
             s.sendall(cmd.encode())
     except ConnectionRefusedError:
@@ -51,44 +69,74 @@ def mpv_command(*args):
         print(f"Errore comunicazione con mpv: {e}")
 
 
+# ── UTILITY ─────────────────────────────────────────────────────────────────
+
+def verifica_url(url: str) -> bool:
+    """Verifica se l'URL è valido."""
+    return url.startswith("http://") or url.startswith("https://")
+
+
+def mostra_notifica(titolo: str, messaggio: str) -> None:
+    """Mostra una notifica di sistema."""
+    try:
+        subprocess.Popen(["notify-send", titolo, messaggio, "-t", "1500"])
+    except Exception:
+        pass
+
+
 # ── CONVERTER ───────────────────────────────────────────────────────────────
 
-def scarica_audio():
+def scarica_audio() -> None:
+    """Scarica un singolo file audio da YouTube."""
     url = entry_url.get().strip()
     if not url:
         messagebox.showerror("Errore", "Inserisci un link!")
         return
 
-    bitrate = QUALITA[var_qualita.get()]
+    if not verifica_url(url):
+        messagebox.showerror("Errore", "URL non valido!")
+        return
+
+    bitrate = config.QUALITA[var_qualita.get()]
+    
+    # Mostra messaggio di inizio download
+    label_status.config(text="⬇️ Download in corso...")
+    root.update()
+
     try:
-        subprocess.run([
+        result = subprocess.run([
             "yt-dlp",
             "-x",
             "--audio-format", "mp3",
             "--audio-quality", bitrate,
             "--write-thumbnail",
             "--convert-thumbnails", "jpg",
-            "--cookies", "/home/viktor/www.youtube.com_cookies.txt",
-            "-o", os.path.join(CARTELLA_MUSICA, "%(title)s.%(ext)s"),
+            "--cookies", config.COOKIES_PATH,
+            "-o", os.path.join(config.CARTELLA_MUSICA, "%(title)s.%(ext)s"),
             url
-        ], timeout=3600)  # Timeout di 1 ora per evitare blocchi infiniti
-        messagebox.showinfo("Fatto", "Download completato!")
-        carica_canzoni()
+        ], timeout=config.DOWNLOAD_TIMEOUT, capture_output=True, text=True)
+        
+        if result.returncode == 0:
+            messagebox.showinfo("Fatto", "Download completato!")
+            mostra_notifica("Download", "Completato!")
+        else:
+            error_msg = result.stderr or "Errore sconosciuto"
+            messagebox.showerror("Errore", error_msg)
+            print(f"Errore yt-dlp: {error_msg}")
+            
     except subprocess.TimeoutExpired:
         messagebox.showerror("Errore", "Download scaduto timeout (1 ora)")
-        print("Errore: download scaduto")
     except FileNotFoundError:
-        messagebox.showerror("Errore", "yt-dlp non trovato. Installalo con: pip install yt-dlp")
-        print("Errore: yt-dlp non installato")
+        messagebox.showerror("Errore", "yt-dlp non trovato.\nInstallalo con: pip install yt-dlp")
     except Exception as e:
         messagebox.showerror("Errore", str(e))
-        print(f"Errore durante il download: {e}")
+    finally:
+        label_status.config(text="")
+        carica_canzoni()
 
-def scarica_da_csv():
+
+def scarica_da_csv() -> None:
     """Legge un file CSV esportato da Spotify e scarica tutte le tracce."""
-    from tkinter import filedialog
-    
-    # Finestra per scegliere il file CSV
     file_csv = filedialog.askopenfilename(
         title="Scegli il file CSV della playlist",
         initialdir=os.path.expanduser("~/playlist_spotify"),
@@ -100,46 +148,48 @@ def scarica_da_csv():
     
     import csv
     canzoni = []
-    with open(file_csv, newline='', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            titolo = row.get("Track Name", "").strip()
-            artista = row.get("Artist Name(s)", "").strip()
-            if titolo and artista:
-                canzoni.append((titolo, artista))
-
-    if not canzoni:
-        messagebox.showinfo("Fatto", "Nessuna canzone trovata nel file CSV.")
+    try:
+        with open(file_csv, newline='', encoding='utf-8') as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                titolo = row.get("Track Name", "").strip()
+                artista = row.get("Artist Name(s)", "").strip()
+                if titolo and artista:
+                    canzoni.append((titolo, artista))
+    except Exception as e:
+        messagebox.showerror("Errore", f"Impossibile leggere il CSV: {e}")
         return
 
-    # Controlla quali canzoni sono già presenti nella libreria
-    canzoni_esistenti = set()
-    for file in os.listdir(CARTELLA_MUSICA):
-        if file.lower().endswith(FORMATI_AUDIO):
-            nome = os.path.splitext(file)[0].lower()
-            canzoni_esistenti.add(nome)
+    if not canzoni:
+        messagebox.showinfo("Info", "Nessuna canzone trovata nel file CSV.")
+        return
 
-    # Filtra solo le canzoni non ancora scaricate (matching più preciso)
+    # Controlla quali canzoni sono già presenti
+    canzoni_esistenti = set()
+    try:
+        for file in os.listdir(config.CARTELLA_MUSICA):
+            if file.lower().endswith(FORMATI_AUDIO):
+                nome = os.path.splitext(file)[0].lower()
+                canzoni_esistenti.add(nome)
+    except FileNotFoundError:
+        messagebox.showerror("Errore", f"Cartella non trovata: {config.CARTELLA_MUSICA}")
+        return
+
+    # Filtra le canzoni da scaricare
     da_scaricare = []
     gia_presenti = 0
+    
     for titolo, artista in canzoni:
-        # Normalizza titolo e artista per un matching più preciso
         titolo_norm = titolo.lower()
         artista_norm = artista.lower()
-        
-        # Combina titolo e artista per una ricerca più accurata
         query_combinata = f"{artista_norm} {titolo_norm}"
         
         trovata = False
         for esistente in canzoni_esistenti:
-            # Verifica se la combinazione artista-titolo è contenuta nel nome del file
-            # oppure se il titolo completo match esattamente (o parte significativa)
             if query_combinata in esistente:
-                # Match molto preciso (artista + titolo nel nome del file)
                 trovata = True
                 break
             elif esistente.startswith(artista_norm) and artista_norm:
-                # L'artista è all'inizio del nome del file
                 if titolo_norm in esistente:
                     trovata = True
                     break
@@ -150,35 +200,36 @@ def scarica_da_csv():
             da_scaricare.append((titolo, artista))
 
     if not da_scaricare:
-        messagebox.showinfo("Fatto", f"Tutte le {len(canzoni)} canzoni sono già presenti nella libreria!")
+        messagebox.showinfo("Fatto", f"Tutte le {len(canzoni)} canzoni sono già presenti!")
         return
 
     if not messagebox.askyesno(
         "Scarica Playlist",
-        f"Trovate {len(canzoni)} canzoni nel CSV.\n"
+        f"Trovate: {len(canzoni)} canzoni\n"
         f"Già presenti: {gia_presenti}\n"
         f"Da scaricare: {len(da_scaricare)}\n\n"
-        f"Procedere con il download?"
+        f"Procedere?"
     ):
         return
 
-    bitrate = QUALITA[var_qualita.get()]
+    bitrate = config.QUALITA[var_qualita.get()]
     scaricati = 0
     errori = 0
 
-    for titolo, artista in da_scaricare:
+    for i, (titolo, artista) in enumerate(da_scaricare, 1):
         query = f"{artista} - {titolo} audio"
+        label_status.config(text=f"⬇️ {i}/{len(da_scaricare)}: {artista} - {titolo}")
+        root.update()
+        
         print(f"🔍 Cercando: {query}")
         try:
-            # Cerca l'URL su YouTube con timeout
             result = subprocess.run(
                 ["yt-dlp", f"ytsearch1:{query}", "--get-url", "--flat-playlist", "--print", "webpage_url"],
-                capture_output=True, text=True, timeout=30
+                capture_output=True, text=True, timeout=config.SEARCH_TIMEOUT
             )
             url = result.stdout.strip()
 
             if url and url.startswith("http"):
-                # Scarica usando yt-dlp con timeout
                 subprocess.run([
                     "yt-dlp",
                     "-x",
@@ -186,10 +237,10 @@ def scarica_da_csv():
                     "--audio-quality", bitrate,
                     "--write-thumbnail",
                     "--convert-thumbnails", "jpg",
-                    "--cookies", "/home/viktor/www.youtube.com_cookies.txt",
-                    "-o", os.path.join(CARTELLA_MUSICA, "%(title)s.%(ext)s"),
+                    "--cookies", config.COOKIES_PATH,
+                    "-o", os.path.join(config.CARTELLA_MUSICA, "%(title)s.%(ext)s"),
                     url
-                ], timeout=3600)
+                ], timeout=config.DOWNLOAD_TIMEOUT)
                 scaricati += 1
                 print(f"   ✅ Scaricato: {artista} - {titolo}")
             else:
@@ -202,49 +253,45 @@ def scarica_da_csv():
             print(f"   ❌ Errore: {e}")
             errori += 1
 
+    label_status.config(text="")
     messagebox.showinfo("Fatto", f"Scaricati: {scaricati}\nErrori: {errori}\nGià presenti: {gia_presenti}")
     carica_canzoni()
 
 
-def scarica_playlist_yt():
-    """Scarica tutti i video di una playlist YouTube, saltando le canzoni già presenti."""
+def scarica_playlist_yt() -> None:
+    """Scarica tutti i video di una playlist YouTube."""
     playlist_url = entry_url.get().strip()
     if not playlist_url:
-        messagebox.showerror("Errore", "Inserisci l'URL della playlist YouTube!")
+        messagebox.showerror("Errore", "Inserisci l'URL della playlist!")
         return
 
-    bitrate = QUALITA[var_qualita.get()]
+    bitrate = config.QUALITA[var_qualita.get()]
     
-    if not messagebox.askyesno("Scarica Playlist", "Scaricare TUTTE le canzoni della playlist?\n\nPotrebbe volerci molto tempo e spazio."):
+    if not messagebox.askyesno("Scarica Playlist", "Scaricare TUTTE le canzoni della playlist?"):
         return
 
     try:
-        # Prima ottieni la lista dei titoli già presenti nella libreria
         canzoni_esistenti = set()
-        for file in os.listdir(CARTELLA_MUSICA):
+        for file in os.listdir(config.CARTELLA_MUSICA):
             if file.lower().endswith(FORMATI_AUDIO):
                 nome = os.path.splitext(file)[0].lower()
                 canzoni_esistenti.add(nome)
 
-        # Ottieni i titoli della playlist SENZA scaricare
         result = subprocess.run(
             ["yt-dlp", "--flat-playlist", "--print", "%(title)s", "--yes-playlist", playlist_url],
             capture_output=True, text=True, timeout=60
         )
         titoli_playlist = result.stdout.strip().split("\n")
         
-        # Filtra quelli già presenti (matching migliorato)
         da_scaricare = []
         gia_presenti = 0
         for titolo in titoli_playlist:
             if not titolo.strip():
                 continue
-            # Controlla se il titolo (o parte significativa) è già nella libreria
-            trovato = False
             titolo_lower = titolo.lower()
             
+            trovato = False
             for esistente in canzoni_esistenti:
-                # Match più preciso: richiede almeno 4 caratteri consecutivi
                 if len(titolo_lower) >= 4 and titolo_lower in esistente:
                     trovato = True
                     break
@@ -258,20 +305,22 @@ def scarica_playlist_yt():
                 da_scaricare.append(titolo)
 
         if not da_scaricare:
-            messagebox.showinfo("Fatto", f"Tutte le {len(titoli_playlist)} canzoni sono già presenti nella libreria!")
+            messagebox.showinfo("Fatto", f"Tutte le {len(titoli_playlist)} canzoni sono già presenti!")
             return
 
         if not messagebox.askyesno(
             "Scarica Playlist",
-            f"Trovate {len(titoli_playlist)} canzoni nella playlist.\n"
+            f"Trovate: {len(titoli_playlist)} canzoni\n"
             f"Già presenti: {gia_presenti}\n"
             f"Da scaricare: {len(da_scaricare)}\n\n"
-            f"Procedere con il download?"
+            f"Procedere?"
         ):
             return
 
-        # Scarica solo quelle mancanti
-        for titolo in da_scaricare:
+        for i, titolo in enumerate(da_scaricare, 1):
+            label_status.config(text=f"⬇️ {i}/{len(da_scaricare)}: {titolo}")
+            root.update()
+            
             print(f"⬇️  Scaricando: {titolo}")
             subprocess.run([
                 "yt-dlp",
@@ -280,29 +329,40 @@ def scarica_playlist_yt():
                 "--audio-quality", bitrate,
                 "--write-thumbnail",
                 "--convert-thumbnails", "jpg",
-                "--cookies", "/home/viktor/www.youtube.com_cookies.txt",
-                "-o", os.path.join(CARTELLA_MUSICA, "%(title)s.%(ext)s"),
-                f"ytsearch1:{titolo} audio"  # Cerca il titolo e scarica il primo risultato
-            ], timeout=3600)
+                "--cookies", config.COOKIES_PATH,
+                "-o", os.path.join(config.CARTELLA_MUSICA, "%(title)s.%(ext)s"),
+                f"ytsearch1:{titolo} audio"
+            ], timeout=config.DOWNLOAD_TIMEOUT)
         
+        label_status.config(text="")
         messagebox.showinfo("Fatto", f"Scaricati: {len(da_scaricare)}\nGià presenti: {gia_presenti}")
         carica_canzoni()
     except Exception as e:
         messagebox.showerror("Errore", str(e))
 
+
 # ── PLAYER ──────────────────────────────────────────────────────────────────
 
-def carica_canzoni():
+def carica_canzoni() -> None:
+    """Carica la lista delle canzoni nella listbox."""
     lista.delete(0, tk.END)
     filtro = search_var.get().lower()
-    for file in sorted(os.listdir(CARTELLA_MUSICA)):
+    
+    try:
+        files = sorted(os.listdir(config.CARTELLA_MUSICA))
+    except FileNotFoundError:
+        messagebox.showerror("Errore", f"Cartella non trovata: {config.CARTELLA_MUSICA}")
+        return
+    
+    for file in files:
         if file.lower().endswith(FORMATI_AUDIO) and filtro in file.lower():
             lista.insert(tk.END, file)
 
 
-def mostra_cover(file_audio):
+def mostra_cover(file_audio: str) -> None:
+    """Mostra la copertina della canzone."""
     nome_base = os.path.splitext(file_audio)[0]
-    path_thumb = os.path.join(CARTELLA_MUSICA, nome_base + ".jpg")
+    path_thumb = os.path.join(config.CARTELLA_MUSICA, nome_base + ".jpg")
     try:
         img = Image.open(path_thumb)
         img = img.resize((150, 90))
@@ -313,41 +373,47 @@ def mostra_cover(file_audio):
         label_cover.config(image='')
 
 
-def update_play_button():
-    if not play_button:
+def update_play_button() -> None:
+    """Aggiorna l'icona del pulsante play/pause."""
+    if not player_state.play_button:
         return
-    if player_process is None or in_pausa:
-        play_button.config(text="▶")
+    if player_state.process is None or player_state.in_pausa:
+        player_state.play_button.config(text="▶")
     else:
-        play_button.config(text="⏸")
+        player_state.play_button.config(text="⏸")
 
 
-def avvia_canzone(indice):
-    global player_process, in_pausa, indice_attuale
+def ferma_player() -> None:
+    """Ferma il player mpv."""
+    if player_state.process and player_state.process.poll() is None:
+        player_state.process.terminate()
+        try:
+            player_state.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            player_state.process.kill()
+    player_state.process = None
+    player_state.in_pausa = False
 
-    indice_attuale = indice
+
+def avvia_canzone(indice: int) -> None:
+    """Avvia la riproduzione della canzone all'indice specificato."""
+    player_state.indice_attuale = indice
     file = lista.get(indice)
-    percorso = os.path.join(CARTELLA_MUSICA, file)
+    percorso = os.path.join(config.CARTELLA_MUSICA, file)
 
     mostra_cover(file)
+    ferma_player()
 
-    if player_process and player_process.poll() is None:
-        player_process.terminate()
-        try:
-            player_process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            player_process.kill()
+    if os.path.exists(config.MPV_SOCKET):
+        os.remove(config.MPV_SOCKET)
 
-    if os.path.exists(MPV_SOCKET):
-        os.remove(MPV_SOCKET)
+    player_state.in_pausa = False
 
-    in_pausa = False
-
-    player_process = subprocess.Popen([
+    player_state.process = subprocess.Popen([
         "mpv",
         "--no-video",
         "--really-quiet",
-        f"--input-ipc-server={MPV_SOCKET}",
+        f"--input-ipc-server={config.MPV_SOCKET}",
         percorso
     ])
 
@@ -357,21 +423,18 @@ def avvia_canzone(indice):
     current_song_label.config(text=f"In riproduzione: {nome_canzone}")
 
 
-def toggle_play():
-    global in_pausa, player_process
-
-    if player_process and player_process.poll() is None:
-        if in_pausa:
+def toggle_play() -> None:
+    """Alterna tra play e pause."""
+    if player_state.process and player_state.process.poll() is None:
+        if player_state.in_pausa:
             mpv_command("set_property", "pause", False)
-            in_pausa = False
-            # Aggiorna label togliendo "(Pausa)"
+            player_state.in_pausa = False
             current_text = current_song_label.cget("text")
             if current_text.startswith("In pausa:"):
                 current_song_label.config(text=current_text.replace("In pausa: ", "In riproduzione: "))
         else:
             mpv_command("set_property", "pause", True)
-            in_pausa = True
-            # Aggiorna label aggiungendo "(Pausa)"
+            player_state.in_pausa = True
             current_text = current_song_label.cget("text")
             if current_text.startswith("In riproduzione:"):
                 current_song_label.config(text=current_text.replace("In riproduzione: ", "In pausa: "))
@@ -383,56 +446,46 @@ def toggle_play():
         avvia_canzone(selezione[0])
 
 
-def stop():
-    global player_process, in_pausa
-    if player_process and player_process.poll() is None:
-        player_process.terminate()
-        try:
-            player_process.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            player_process.kill()
-    player_process = None
-    in_pausa = False
-
+def stop() -> None:
+    """Ferma la riproduzione."""
+    ferma_player()
     update_play_button()
-    
     current_song_label.config(text="Nessuna canzone in riproduzione")
 
 
-def next_song():
-    global indice_attuale
-    if indice_attuale is None:
+def next_song() -> None:
+    """Passa alla canzone successiva."""
+    if player_state.indice_attuale is None:
         return
-    nuovo = indice_attuale + 1
+    nuovo = player_state.indice_attuale + 1
     if nuovo < lista.size():
         lista.selection_clear(0, tk.END)
         lista.select_set(nuovo)
         avvia_canzone(nuovo)
 
 
-def prev_song():
-    global indice_attuale
-    if indice_attuale is None:
+def prev_song() -> None:
+    """Passa alla canzone precedente."""
+    if player_state.indice_attuale is None:
         return
-    nuovo = indice_attuale - 1
+    nuovo = player_state.indice_attuale - 1
     if nuovo >= 0:
         lista.selection_clear(0, tk.END)
         lista.select_set(nuovo)
         avvia_canzone(nuovo)
 
 
-def auto_play():
-    global player_process, in_pausa
-
-    if player_process and player_process.poll() is not None and not in_pausa:
-        player_process = None  # Pulizia anticipata
+def auto_play() -> None:
+    """Gestisce la riproduzione automatica alla fine di ogni canzone."""
+    if player_state.process and player_state.process.poll() is not None and not player_state.in_pausa:
+        player_state.process = None
         update_play_button()
         
-        if loop_attivo and indice_attuale is not None:
+        if player_state.loop_attivo and player_state.indice_attuale is not None:
             lista.selection_clear(0, tk.END)
-            lista.select_set(indice_attuale)
-            avvia_canzone(indice_attuale)
-        elif shuffle_attivo:
+            lista.select_set(player_state.indice_attuale)
+            avvia_canzone(player_state.indice_attuale)
+        elif player_state.shuffle_attivo:
             idx = random.randint(0, lista.size() - 1)
             lista.selection_clear(0, tk.END)
             lista.select_set(idx)
@@ -443,116 +496,114 @@ def auto_play():
     root.after(1000, auto_play)
 
 
-def auto_refresh():
+def auto_refresh() -> None:
+    """Aggiorna automaticamente la lista delle canzoni."""
     carica_canzoni()
     root.after(5000, auto_refresh)
 
 
 # ── LOOP / SHUFFLE ──────────────────────────────────────────────────────────
 
-def loop_song():
-    global loop_attivo
-    loop_attivo = not loop_attivo
-    stato = "ON" if loop_attivo else "OFF"
-    try:
-        subprocess.Popen(["notify-send", "Loop", stato, "-t", "1500"])
-    except Exception:
-        pass
+def loop_song() -> None:
+    """Attiva/disattiva la riproduzione in loop."""
+    player_state.loop_attivo = not player_state.loop_attivo
+    stato = "ON" if player_state.loop_attivo else "OFF"
+    mostra_notifica("Loop", stato)
 
 
-def shuffle_song():
-    global shuffle_attivo
-    shuffle_attivo = not shuffle_attivo
-    stato = "ON" if shuffle_attivo else "OFF"
-    try:
-        subprocess.Popen(["notify-send", "Shuffle", stato, "-t", "1500"])
-    except Exception:
-        pass
+def shuffle_song() -> None:
+    """Attiva/disattiva la riproduzione casuale."""
+    player_state.shuffle_attivo = not player_state.shuffle_attivo
+    stato = "ON" if player_state.shuffle_attivo else "OFF"
+    mostra_notifica("Shuffle", stato)
 
 
 # ── GUI ─────────────────────────────────────────────────────────────────────
 
 root = tk.Tk(className="mp3-player")
 root.title("YT → MP3 Converter + Player")
-root.configure(bg=WIDGET_BG)
+root.configure(bg=config.WIDGET_BG)
 
-frame_sx = tk.Frame(root, bg=WIDGET_BG, padx=10, pady=10)
+frame_sx = tk.Frame(root, bg=config.WIDGET_BG, padx=10, pady=10)
 frame_sx.grid(row=0, column=0, sticky="ns")
 
-frame_dx = tk.Frame(root, bg=WIDGET_BG, padx=10, pady=10)
+frame_dx = tk.Frame(root, bg=config.WIDGET_BG, padx=10, pady=10)
 frame_dx.grid(row=0, column=1, sticky="nsew")
 
 root.columnconfigure(1, weight=1)
 root.rowconfigure(0, weight=1)
 
 # ── Converter (sinistra) ────────────────────────────────────────────────────
-tk.Label(frame_sx, text="Smolla il link", bg=WIDGET_BG, fg=ACCENT,
-         font=FONT_MONO).pack(pady=(10, 0))
+tk.Label(frame_sx, text="Smolla il link", bg=config.WIDGET_BG, fg=config.ACCENT,
+         font=config.FONT_MONO).pack(pady=(10, 0))
 
-entry_url = tk.Entry(frame_sx, width=25, bg="#1a1000", fg=WIDGET_FG,
-                     insertbackground=WIDGET_FG, bd=WIDGET_BD,
-                     highlightbackground=BORDER, highlightcolor=ACCENT,
-                     highlightthickness=1, font=FONT_MONO)
+entry_url = tk.Entry(frame_sx, width=25, bg="#1a1000", fg=config.WIDGET_FG,
+                     insertbackground=config.WIDGET_FG, bd=config.WIDGET_BD,
+                     highlightbackground=config.BORDER, highlightcolor=config.ACCENT,
+                     highlightthickness=1, font=config.FONT_MONO)
 entry_url.pack(pady=(0, 10))
-# Binding corretto: solo il campo URL attiva il download con Enter
 entry_url.bind("<Return>", lambda e: scarica_audio())
 
-tk.Label(frame_sx, text="Qualità", bg=WIDGET_BG, fg=WIDGET_FG,
-         font=FONT_MONO).pack()
+tk.Label(frame_sx, text="Qualità", bg=config.WIDGET_BG, fg=config.WIDGET_FG,
+         font=config.FONT_MONO).pack()
 
 var_qualita = tk.StringVar(root, value="Media")
-menu = tk.OptionMenu(frame_sx, var_qualita, *QUALITA.keys())
-menu.config(bg="#1a1000", fg=WIDGET_FG, highlightbackground=BORDER,
-            highlightthickness=1, bd=WIDGET_BD, font=FONT_MONO,
-            activebackground="#3d2800", activeforeground=ACCENT)
-menu["menu"].config(bg="#1a1000", fg=WIDGET_FG, font=FONT_MONO,
-                    activebackground="#3d2800", activeforeground=ACCENT)
+menu = tk.OptionMenu(frame_sx, var_qualita, *config.QUALITA.keys())
+menu.config(bg="#1a1000", fg=config.WIDGET_FG, highlightbackground=config.BORDER,
+            highlightthickness=1, bd=config.WIDGET_BD, font=config.FONT_MONO,
+            activebackground="#3d2800", activeforeground=config.ACCENT)
+menu["menu"].config(bg="#1a1000", fg=config.WIDGET_FG, font=config.FONT_MONO,
+                    activebackground="#3d2800", activeforeground=config.ACCENT)
 menu.pack(pady=(0, 10))
 
 tk.Button(frame_sx, text="Scarica canzone", command=scarica_audio,
-          bg="#1a1000", fg=ACCENT, bd=WIDGET_BD,
-          highlightbackground=BORDER, highlightthickness=1,
-          font=FONT_MONO, activebackground="#3d2800",
-          activeforeground=WIDGET_FG).pack(pady=10)
+          bg="#1a1000", fg=config.ACCENT, bd=config.WIDGET_BD,
+          highlightbackground=config.BORDER, highlightthickness=1,
+          font=config.FONT_MONO, activebackground="#3d2800",
+          activeforeground=config.WIDGET_FG).pack(pady=10)
 
 tk.Button(frame_sx, text="Scarica da CSV", command=scarica_da_csv,
-          bg="#1a1000", fg=ACCENT, bd=WIDGET_BD,
-          highlightbackground=BORDER, highlightthickness=1,
-          font=FONT_MONO, activebackground="#3d2800",
-          activeforeground=WIDGET_FG).pack(pady=5)
+          bg="#1a1000", fg=config.ACCENT, bd=config.WIDGET_BD,
+          highlightbackground=config.BORDER, highlightthickness=1,
+          font=config.FONT_MONO, activebackground="#3d2800",
+          activeforeground=config.WIDGET_FG).pack(pady=5)
 
 tk.Button(frame_sx, text="Scarica Playlist YT", command=scarica_playlist_yt,
-          bg="#1a1000", fg=ACCENT, bd=WIDGET_BD,
-          highlightbackground=BORDER, highlightthickness=1,
-          font=FONT_MONO, activebackground="#3d2800",
-          activeforeground=WIDGET_FG).pack(pady=5)
+          bg="#1a1000", fg=config.ACCENT, bd=config.WIDGET_BD,
+          highlightbackground=config.BORDER, highlightthickness=1,
+          font=config.FONT_MONO, activebackground="#3d2800",
+          activeforeground=config.WIDGET_FG).pack(pady=5)
 
-label_cover = tk.Label(frame_sx, bg=WIDGET_BG,
-                       highlightbackground=BORDER, highlightthickness=1)
+label_status = tk.Label(frame_sx, text="", bg=config.WIDGET_BG, fg=config.WIDGET_FG,
+                        font=config.FONT_MONO)
+label_status.pack(pady=5)
+
+label_cover = tk.Label(frame_sx, bg=config.WIDGET_BG,
+                       highlightbackground=config.BORDER, highlightthickness=1)
 label_cover.pack(pady=(10, 0))
 
 # ── Player (destra) ─────────────────────────────────────────────────────────
-tk.Label(frame_dx, text="Player", bg=WIDGET_BG, fg=ACCENT,
-         font=FONT_MONO).pack(pady=(0, 5))
+tk.Label(frame_dx, text="Player", bg=config.WIDGET_BG, fg=config.ACCENT,
+         font=config.FONT_MONO).pack(pady=(0, 5))
 
 search_var = tk.StringVar()
 entry_search = tk.Entry(frame_dx, textvariable=search_var,
-                        bg="#1a1000", fg=WIDGET_FG, font=FONT_MONO,
-                        bd=WIDGET_BD, highlightbackground=BORDER,
-                        highlightthickness=1, insertbackground=WIDGET_FG,
+                        bg="#1a1000", fg=config.WIDGET_FG, font=config.FONT_MONO,
+                        bd=config.WIDGET_BD, highlightbackground=config.BORDER,
+                        highlightthickness=1, insertbackground=config.WIDGET_FG,
                         width=50)
 entry_search.pack(pady=(0, 5))
 search_var.trace_add("write", lambda *a: carica_canzoni())
 
-lista = tk.Listbox(frame_dx, bg="#0f0a00", fg=WIDGET_FG,
-                   font=FONT_MONO, width=30, height=18,
-                   selectbackground="#3d2800", selectforeground=ACCENT,
-                   highlightbackground=BORDER, highlightthickness=1)
+lista = tk.Listbox(frame_dx, bg="#0f0a00", fg=config.WIDGET_FG,
+                   font=config.FONT_MONO, width=30, height=18,
+                   selectbackground="#3d2800", selectforeground=config.ACCENT,
+                   highlightbackground=config.BORDER, highlightthickness=1)
 lista.pack(fill=tk.BOTH, expand=False, pady=(5, 5))
 lista.bind("<Double-Button-1>", lambda e: avvia_canzone(lista.curselection()[0])
            if lista.curselection() else None)
 
-frame_bottoni = tk.Frame(frame_dx, bg=WIDGET_BG, bd=10)
+frame_bottoni = tk.Frame(frame_dx, bg=config.WIDGET_BG, bd=10)
 frame_bottoni.pack()
 
 for testo, comando in [
@@ -568,24 +619,24 @@ for testo, comando in [
         frame_bottoni,
         text=testo,
         command=comando,
-        bg="#1a1000", fg=WIDGET_FG,
-        bd=WIDGET_BD,
-        highlightbackground=BORDER,
+        bg="#1a1000", fg=config.WIDGET_FG,
+        bd=config.WIDGET_BD,
+        highlightbackground=config.BORDER,
         highlightthickness=1,
-        font=FONT_MONO,
+        font=config.FONT_MONO,
         activebackground="#3d2800",
-        activeforeground=ACCENT,
+        activeforeground=config.ACCENT,
     )
     btn.pack(side=tk.LEFT, padx=2, pady=5)
     if testo == "▶":
-        play_button = btn
+        player_state.play_button = btn
 
 current_song_label = tk.Label(
     frame_dx,
     text="Nessuna canzone in riproduzione",
-    bg=WIDGET_BG,
-    fg=ACCENT,
-    font=FONT_MONO,
+    bg=config.WIDGET_BG,
+    fg=config.ACCENT,
+    font=config.FONT_MONO,
     anchor="w"
 )
 current_song_label.pack(fill=tk.X, pady=(5, 0))
