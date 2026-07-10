@@ -15,9 +15,10 @@ from PIL import Image, ImageTk
 class Config:
     CARTELLA_MUSICA: str = "/home/viktor/arch-backup/music"
     FONT_MONO: tuple = ("JetBrains Mono", 10)
+    FONT_TITLE: tuple = ("JetBrains Mono", 12, "bold")
     WIDGET_BG: str = "#0a0700"
     WIDGET_FG: str = "#ffb300"
-    WIDGET_BD: int = 1
+    WIDGET_BD: int = 0
     ACCENT: str = "#ff6a00"
     BORDER: str = "#ff6a00"
     MPV_SOCKET: str = "/tmp/mpv_socket"
@@ -168,7 +169,7 @@ def scarica_da_csv() -> None:
     canzoni_esistenti = set()
     try:
         for file in os.listdir(config.CARTELLA_MUSICA):
-            if file.lower().endswith(FORMATI_AUDIO):
+            if file.lower().endswith(config.FORMATI_AUDIO):
                 nome = os.path.splitext(file)[0].lower()
                 canzoni_esistenti.add(nome)
     except FileNotFoundError:
@@ -273,7 +274,7 @@ def scarica_playlist_yt() -> None:
     try:
         canzoni_esistenti = set()
         for file in os.listdir(config.CARTELLA_MUSICA):
-            if file.lower().endswith(FORMATI_AUDIO):
+            if file.lower().endswith(config.FORMATI_AUDIO):
                 nome = os.path.splitext(file)[0].lower()
                 canzoni_esistenti.add(nome)
 
@@ -355,7 +356,7 @@ def carica_canzoni() -> None:
         return
     
     for file in files:
-        if file.lower().endswith(FORMATI_AUDIO) and filtro in file.lower():
+        if file.lower().endswith(config.FORMATI_AUDIO) and filtro in file.lower():
             lista.insert(tk.END, file)
 
 
@@ -367,10 +368,11 @@ def mostra_cover(file_audio: str) -> None:
         img = Image.open(path_thumb)
         img = img.resize((150, 90))
         img_tk = ImageTk.PhotoImage(img)
-        label_cover.config(image=img_tk)
+        label_cover.config(image=img_tk, text="", bg=config.WIDGET_BG)
         label_cover.image = img_tk
     except Exception:
-        label_cover.config(image='')
+        # Placeholder estetico se non c'è copertina
+        label_cover.config(image='', text="No Cover", bg="#1a1000", fg="#555")
 
 
 def update_play_button() -> None:
@@ -524,87 +526,112 @@ root = tk.Tk(className="mp3-player")
 root.title("YT → MP3 Converter + Player")
 root.configure(bg=config.WIDGET_BG)
 
-frame_sx = tk.Frame(root, bg=config.WIDGET_BG, padx=10, pady=10)
+# Layout principale
+frame_sx = tk.Frame(root, bg=config.WIDGET_BG, padx=20, pady=20)
 frame_sx.grid(row=0, column=0, sticky="ns")
 
-frame_dx = tk.Frame(root, bg=config.WIDGET_BG, padx=10, pady=10)
-frame_dx.grid(row=0, column=1, sticky="nsew")
+# Separatore verticale
+separator = tk.Frame(root, width=2, bg=config.BORDER)
+separator.grid(row=0, column=1, sticky="ns")
 
-root.columnconfigure(1, weight=1)
+frame_dx = tk.Frame(root, bg=config.WIDGET_BG, padx=20, pady=20)
+frame_dx.grid(row=0, column=2, sticky="nsew")
+
+root.columnconfigure(2, weight=1)
 root.rowconfigure(0, weight=1)
 
 # ── Converter (sinistra) ────────────────────────────────────────────────────
 tk.Label(frame_sx, text="Smolla il link", bg=config.WIDGET_BG, fg=config.ACCENT,
-         font=config.FONT_MONO).pack(pady=(10, 0))
+         font=config.FONT_TITLE).pack(pady=(0, 10), anchor="w")
 
-entry_url = tk.Entry(frame_sx, width=25, bg="#1a1000", fg=config.WIDGET_FG,
-                     insertbackground=config.WIDGET_FG, bd=config.WIDGET_BD,
+entry_url = tk.Entry(frame_sx, width=28, bg="#1a1000", fg=config.WIDGET_FG,
+                     insertbackground=config.WIDGET_FG, relief="flat",
                      highlightbackground=config.BORDER, highlightcolor=config.ACCENT,
                      highlightthickness=1, font=config.FONT_MONO)
-entry_url.pack(pady=(0, 10))
+entry_url.pack(pady=(0, 15), anchor="w")
 entry_url.bind("<Return>", lambda e: scarica_audio())
 
 tk.Label(frame_sx, text="Qualità", bg=config.WIDGET_BG, fg=config.WIDGET_FG,
-         font=config.FONT_MONO).pack()
+         font=config.FONT_MONO).pack(anchor="w")
 
 var_qualita = tk.StringVar(root, value="Media")
 menu = tk.OptionMenu(frame_sx, var_qualita, *config.QUALITA.keys())
-menu.config(bg="#1a1000", fg=config.WIDGET_FG, highlightbackground=config.BORDER,
-            highlightthickness=1, bd=config.WIDGET_BD, font=config.FONT_MONO,
-            activebackground="#3d2800", activeforeground=config.ACCENT)
+menu.config(bg="#1a1000", fg=config.WIDGET_FG, relief="flat",
+            highlightbackground=config.BORDER, highlightthickness=1, bd=0,
+            font=config.FONT_MONO, activebackground="#3d2800", 
+            activeforeground=config.ACCENT, indicatoron=0, width=26)
 menu["menu"].config(bg="#1a1000", fg=config.WIDGET_FG, font=config.FONT_MONO,
-                    activebackground="#3d2800", activeforeground=config.ACCENT)
-menu.pack(pady=(0, 10))
+                    activebackground="#3d2800", activeforeground=config.ACCENT,
+                    relief="flat", bd=0)
+menu.pack(pady=(0, 20), anchor="w")
+
+# Stile pulsanti
+btn_style = {
+    "bg": "#1a1000", "fg": config.ACCENT, "relief": "flat", "bd": 0,
+    "highlightthickness": 0, "cursor": "hand2", "font": config.FONT_MONO,
+    "activebackground": config.ACCENT, "activeforeground": "#000000"
+}
 
 tk.Button(frame_sx, text="Scarica canzone", command=scarica_audio,
-          bg="#1a1000", fg=config.ACCENT, bd=config.WIDGET_BD,
-          highlightbackground=config.BORDER, highlightthickness=1,
-          font=config.FONT_MONO, activebackground="#3d2800",
-          activeforeground=config.WIDGET_FG).pack(pady=10)
+          **btn_style).pack(fill=tk.X, pady=5)
 
 tk.Button(frame_sx, text="Scarica da CSV", command=scarica_da_csv,
-          bg="#1a1000", fg=config.ACCENT, bd=config.WIDGET_BD,
-          highlightbackground=config.BORDER, highlightthickness=1,
-          font=config.FONT_MONO, activebackground="#3d2800",
-          activeforeground=config.WIDGET_FG).pack(pady=5)
+          **btn_style).pack(fill=tk.X, pady=5)
 
 tk.Button(frame_sx, text="Scarica Playlist YT", command=scarica_playlist_yt,
-          bg="#1a1000", fg=config.ACCENT, bd=config.WIDGET_BD,
-          highlightbackground=config.BORDER, highlightthickness=1,
-          font=config.FONT_MONO, activebackground="#3d2800",
-          activeforeground=config.WIDGET_FG).pack(pady=5)
+          **btn_style).pack(fill=tk.X, pady=5)
 
 label_status = tk.Label(frame_sx, text="", bg=config.WIDGET_BG, fg=config.WIDGET_FG,
                         font=config.FONT_MONO)
-label_status.pack(pady=5)
+label_status.pack(pady=15, anchor="w")
 
-label_cover = tk.Label(frame_sx, bg=config.WIDGET_BG,
+# Copertina
+label_cover = tk.Label(frame_sx, bg="#1a1000", fg="#555", text="No Cover",
+                       font=("JetBrains Mono", 8), width=20, height=5,
                        highlightbackground=config.BORDER, highlightthickness=1)
-label_cover.pack(pady=(10, 0))
+label_cover.pack(pady=(10, 0), anchor="w")
 
 # ── Player (destra) ─────────────────────────────────────────────────────────
 tk.Label(frame_dx, text="Player", bg=config.WIDGET_BG, fg=config.ACCENT,
-         font=config.FONT_MONO).pack(pady=(0, 5))
+         font=config.FONT_TITLE).pack(pady=(0, 10), anchor="w")
 
 search_var = tk.StringVar()
 entry_search = tk.Entry(frame_dx, textvariable=search_var,
                         bg="#1a1000", fg=config.WIDGET_FG, font=config.FONT_MONO,
-                        bd=config.WIDGET_BD, highlightbackground=config.BORDER,
-                        highlightthickness=1, insertbackground=config.WIDGET_FG,
-                        width=50)
-entry_search.pack(pady=(0, 5))
+                        relief="flat", bd=0, highlightbackground=config.BORDER,
+                        highlightthickness=1, insertbackground=config.WIDGET_FG)
+entry_search.pack(fill=tk.X, pady=(0, 10))
 search_var.trace_add("write", lambda *a: carica_canzoni())
 
-lista = tk.Listbox(frame_dx, bg="#0f0a00", fg=config.WIDGET_FG,
+# Frame per lista e scrollbar
+frame_lista = tk.Frame(frame_dx, bg=config.WIDGET_BG)
+frame_lista.pack(fill=tk.BOTH, expand=True)
+
+scrollbar = tk.Scrollbar(frame_lista, bg=config.WIDGET_BG, troughcolor="#1a1000", 
+                         highlightthickness=0, width=8)
+scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+lista = tk.Listbox(frame_lista, bg="#0f0a00", fg=config.WIDGET_FG,
                    font=config.FONT_MONO, width=30, height=18,
                    selectbackground="#3d2800", selectforeground=config.ACCENT,
-                   highlightbackground=config.BORDER, highlightthickness=1)
-lista.pack(fill=tk.BOTH, expand=False, pady=(5, 5))
+                   highlightthickness=0, borderwidth=0, relief="flat",
+                   yscrollcommand=scrollbar.set)
+lista.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+scrollbar.config(command=lista.yview)
+
 lista.bind("<Double-Button-1>", lambda e: avvia_canzone(lista.curselection()[0])
            if lista.curselection() else None)
 
-frame_bottoni = tk.Frame(frame_dx, bg=config.WIDGET_BG, bd=10)
-frame_bottoni.pack()
+frame_bottoni = tk.Frame(frame_dx, bg=config.WIDGET_BG)
+frame_bottoni.pack(pady=15)
+
+# Stile controlli player
+ctrl_style = {
+    "bg": "#1a1000", "fg": config.WIDGET_FG, "relief": "flat", "bd": 0,
+    "highlightthickness": 0, "cursor": "hand2", "font": ("JetBrains Mono", 14),
+    "activebackground": config.ACCENT, "activeforeground": "#000000",
+    "padx": 10, "pady": 5
+}
 
 for testo, comando in [
     ("↺", carica_canzoni),
@@ -615,19 +642,8 @@ for testo, comando in [
     ("↳↰", loop_song),
     ("⇄", shuffle_song),
 ]:
-    btn = tk.Button(
-        frame_bottoni,
-        text=testo,
-        command=comando,
-        bg="#1a1000", fg=config.WIDGET_FG,
-        bd=config.WIDGET_BD,
-        highlightbackground=config.BORDER,
-        highlightthickness=1,
-        font=config.FONT_MONO,
-        activebackground="#3d2800",
-        activeforeground=config.ACCENT,
-    )
-    btn.pack(side=tk.LEFT, padx=2, pady=5)
+    btn = tk.Button(frame_bottoni, text=testo, command=comando, **ctrl_style)
+    btn.pack(side=tk.LEFT, padx=4)
     if testo == "▶":
         player_state.play_button = btn
 
