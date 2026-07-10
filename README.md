@@ -37,18 +37,27 @@ Technologies
 
 Requirements:
 
-  # Install Python dependencies
-  pip install pillow
+  Install Python dependencies
   
-  # Install external tools
-  # On Arch Linux:
-  sudo pacman -S yt-dlp mpv
+    pip install pillow
+
   
-  # On Ubuntu/Debian:
-  sudo apt install yt-dlp mpv python3-tk
+  Install external tools
+
+    
+    - On Arch Linux:
+      
+      sudo pacman -S yt-dlp mpv
+
   
-  # On macOS:
-  brew install yt-dlp mpv
+    - On Ubuntu/Debian:
+      
+        sudo apt install yt-dlp mpv python3-tk
+  
+  
+     - On macOS:
+        
+        brew install yt-dlp mpv
 
 
 
@@ -63,42 +72,25 @@ Configuration
 
 
 
-🎯 Usage
+Usage
 
-Download
+  Download
 
-- Paste a YouTube URL (single video or playlist)
-- Choose audio quality
-- Click "Scarica canzone" or "Scarica Playlist YT"
-- To import from Spotify: export playlist to CSV using Exportify, then use "Scarica da CSV"
-
-Player
-
-- Search tracks using the search bar
-- Double-click a track to play it
-- Use buttons to control playback
-- Enable Loop or Shuffle for advanced modes
+    - Paste a YouTube URL (single video or playlist)
+    - Choose audio quality
+    - Click "Scarica canzone" or "Scarica Playlist YT"
+    - To import from Spotify: export playlist to CSV using Exportify, then use "Scarica da CSV"
 
 
+  Player
 
-🏗️ Architecture
-
-text
-├── CONFIG          # Constants (paths, colors, fonts)
-├── IPC helpers     # Communication with mpv via socket
-├── CONVERTER       # Download/conversion functions
-│   ├── scarica_audio()          # Single video
-│   ├── scarica_playlist_yt()    # YouTube playlist
-│   └── scarica_da_csv()         # Spotify playlist
-├── PLAYER          # Playback management
-│   ├── carica_canzoni()         # Load library
-│   ├── avvia_canzone()          # Start playback
-│   └── toggle_play()            # Play/Pause
-├── LOOP/SHUFFLE    # Playback modes
-└── GUI             # Tkinter interface
+    - Search tracks using the search bar
+    - Double-click a track to play it
+    - Use buttons to control playback
+    - Enable Loop or Shuffle for advanced modes
 
 
 
-📄 License
+License
 
-MIT License
+  MIT License
