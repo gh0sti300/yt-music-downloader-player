@@ -524,6 +524,8 @@ def shuffle_song() -> None:
 
 root = tk.Tk(className="mp3-player")
 root.title("YT → MP3 Converter + Player")
+root.geometry("1000x600")
+root.minsize(800, 500)
 root.configure(bg=config.WIDGET_BG)
 
 # Layout principale
@@ -585,6 +587,10 @@ label_status = tk.Label(frame_sx, text="", bg=config.WIDGET_BG, fg=config.WIDGET
                         font=config.FONT_MONO)
 label_status.pack(pady=15, anchor="w")
 
+# Separatore orizzontale per la copertina
+sep_cover = tk.Frame(frame_sx, height=2, bg=config.BORDER)
+sep_cover.pack(fill=tk.X, pady=20)
+
 # Copertina
 label_cover = tk.Label(frame_sx, bg="#1a1000", fg="#555", text="No Cover",
                        font=("JetBrains Mono", 8),
@@ -615,15 +621,19 @@ lista = tk.Listbox(frame_lista, bg="#0f0a00", fg=config.WIDGET_FG,
                    font=config.FONT_MONO, width=30, height=18,
                    selectbackground="#3d2800", selectforeground=config.ACCENT,
                    highlightthickness=0, borderwidth=0, relief="flat",
-                   yscrollcommand=scrollbar.set)
+                   yscrollcommand=scrollbar.set, padx=5)
 lista.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 scrollbar.config(command=lista.yview)
 
 lista.bind("<Double-Button-1>", lambda e: avvia_canzone(lista.curselection()[0])
            if lista.curselection() else None)
 
-frame_bottoni = tk.Frame(frame_dx, bg=config.WIDGET_BG)
-frame_bottoni.pack(pady=15)
+# Barra dei controlli (in basso a destra)
+frame_controls_bg = tk.Frame(frame_dx, bg="#1a1000", pady=10)
+frame_controls_bg.pack(fill=tk.X, side=tk.BOTTOM, pady=(10, 0))
+
+frame_bottoni = tk.Frame(frame_controls_bg, bg="#1a1000")
+frame_bottoni.pack()
 
 # Stile controlli player
 ctrl_style = {
