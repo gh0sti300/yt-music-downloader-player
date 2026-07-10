@@ -621,7 +621,7 @@ lista = tk.Listbox(frame_lista, bg="#0f0a00", fg=config.WIDGET_FG,
                    font=config.FONT_MONO, width=30, height=18,
                    selectbackground="#3d2800", selectforeground=config.ACCENT,
                    highlightthickness=0, borderwidth=0, relief="flat",
-                   yscrollcommand=scrollbar.set, padx=5)
+                   yscrollcommand=scrollbar.set)
 lista.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 scrollbar.config(command=lista.yview)
 
